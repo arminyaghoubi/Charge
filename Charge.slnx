@@ -1,0 +1,15 @@
+<Solution>
+  <Folder Name="/src/" />
+  <Folder Name="/src/API/">
+    <Project Path="Charge.API/Charge.API.csproj" />
+  </Folder>
+  <Folder Name="/src/Core/">
+    <Project Path="Charge.Application/Charge.Application.csproj" />
+    <Project Path="Charge.Domain/Charge.Domain.csproj" />
+  </Folder>
+  <Folder Name="/src/Infrastructure/">
+    <Project Path="Charge.Caching/Charge.Caching.csproj" />
+    <Project Path="Charge.Messaging/Charge.Messaging.csproj" />
+    <Project Path="Charge.Persistence/Charge.Persistence.csproj" />
+  </Folder>
+</Solution>
