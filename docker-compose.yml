@@ -1,0 +1,166 @@
+version: '3.9'
+
+services:
+  # =========================================
+  # Apache Kafka (KRaft Mode - بدون Zookeeper)
+  # =========================================
+  kafka:
+    image: confluentinc/cp-kafka:7.6.1  # آخرین نسخه Stable
+    container_name: charge-kafka
+    hostname: kafka
+    ports:
+      - "9092:9092"      # External (از Host متصل شوید)
+      - "9093:9093"      # Internal (بین Containerها)
+    environment:
+      # ─────────────────────────────────────
+      # KRaft Configuration (بدون Zookeeper)
+      # ─────────────────────────────────────
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: 'broker,controller'
+      KAFKA_CONTROLLER_QUORUM_VOTERS: '1@kafka:9094'
+      KAFKA_CONTROLLER_LISTENER_NAMES: 'CONTROLLER'
+      
+      # ─────────────────────────────────────
+      # Listener Configuration
+      # ─────────────────────────────────────
+      # PLAINTEXT: داخل Docker Network
+      # PLAINTEXT_HOST: از Host (localhost:9092)
+      KAFKA_LISTENERS: 'PLAINTEXT://kafka:9093,PLAINTEXT_HOST://0.0.0.0:9092,CONTROLLER://kafka:9094'
+      KAFKA_ADVERTISED_LISTENERS: 'PLAINTEXT://kafka:9093,PLAINTEXT_HOST://localhost:9092'
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: 'PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT,CONTROLLER:PLAINTEXT'
+      KAFKA_INTER_BROKER_LISTENER_NAME: 'PLAINTEXT'
+      
+      # ─────────────────────────────────────
+      # Log & Storage
+      # ─────────────────────────────────────
+      KAFKA_LOG_DIRS: '/var/lib/kafka/data'
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      
+      # ─────────────────────────────────────
+      # Performance & Reliability (برای Production)
+      # ─────────────────────────────────────
+      KAFKA_NUM_PARTITIONS: 3                      # تعداد Partition پیش‌فرض
+      KAFKA_DEFAULT_REPLICATION_FACTOR: 1          # برای Single Broker = 1
+      KAFKA_MIN_INSYNC_REPLICAS: 1                 # حداقل Replica که باید ACK بدهد
+      KAFKA_LOG_RETENTION_HOURS: 168               # نگهداری Log به مدت 7 روز
+      KAFKA_LOG_SEGMENT_BYTES: 1073741824          # 1GB per segment
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: 'false'     # جلوگیری از ساخت Topic تصادفی
+      
+      # ─────────────────────────────────────
+      # Cluster Metadata (KRaft)
+      # ─────────────────────────────────────
+      CLUSTER_ID: 'charge-kafka-cluster-01'
+      
+    volumes:
+      - kafka_data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "kafka-broker-api-versions --bootstrap-server localhost:9092"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - charge-network
+
+  # =========================================
+  # Kafka UI (مدیریت و مانیتورینگ Kafka)
+  # =========================================
+  kafka-ui:
+    image: provectuslabs/kafka-ui:latest
+    container_name: charge-kafka-ui
+    depends_on:
+      - kafka
+    ports:
+      - "8080:8080"
+    environment:
+      KAFKA_CLUSTERS_0_NAME: charge-cluster
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9093
+      DYNAMIC_CONFIG_ENABLED: 'true'
+    networks:
+      - charge-network
+
+  # =========================================
+  # Redis (Caching + Distributed Locks)
+  # =========================================
+  redis:
+    image: redis:7.2-alpine
+    container_name: charge-redis
+    ports:
+      - "6379:6379"
+    command: >
+      redis-server
+      --appendonly yes
+      --requirepass "your_secure_redis_password_here"
+      --maxmemory 256mb
+      --maxmemory-policy allkeys-lru
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "--raw", "incr", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    networks:
+      - charge-network
+
+  # =========================================
+  # Elasticsearch (Logs & Search)
+  # =========================================
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.13.0
+    container_name: charge-elasticsearch
+    environment:
+      - discovery.type=single-node
+      - xpack.security.enabled=false          # برای Development
+      - "ES_JAVA_OPTS=-Xms512m -Xmx512m"      # حافظه JVM
+    ports:
+      - "9200:9200"
+      - "9300:9300"
+    volumes:
+      - elasticsearch_data:/usr/share/elasticsearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:9200/_cluster/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+    networks:
+      - charge-network
+
+  # =========================================
+  # Kibana (UI برای Elasticsearch)
+  # =========================================
+  kibana:
+    image: docker.elastic.co/kibana/kibana:8.13.0
+    container_name: charge-kibana
+    depends_on:
+      - elasticsearch
+    environment:
+      - ELASTICSEARCH_HOSTS=http://elasticsearch:9200
+    ports:
+      - "5601:5601"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:5601/api/status || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+    networks:
+      - charge-network
+
+# =========================================
+# Volumes (ذخیره‌سازی Persistent)
+# =========================================
+volumes:
+  kafka_data:
+    driver: local
+  redis_data:
+    driver: local
+  elasticsearch_data:
+    driver: local
+
+# =========================================
+# Network
+# =========================================
+networks:
+  charge-network:
+    driver: bridge
